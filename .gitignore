@@ -1,0 +1,7 @@
+/build/
+/artifacts/
+*.exe
+*.o
+*.obj
+*.pdb
+*.ilk
