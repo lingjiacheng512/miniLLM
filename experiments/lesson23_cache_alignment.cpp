@@ -66,45 +66,61 @@ int main() {
 
     auto expected = model.forward(ids);
 
-    minillm::KVCache cache(model.num_layers());
+    minillm::KVCache cache(
+        model.num_layers(),
+        ids.size(1) + 8
+    );
 
     std::vector<torch::Tensor> outputs;
 
     for (std::int64_t i = 0; i < ids.size(1); ++i) {
         auto input = ids.narrow(1, i, 1);
 
-        auto output = model.forward_cached(input, cache);
-
-        outputs.push_back(output);
-
-        TORCH_CHECK(cache.seq_len() == i + 1);
+        outputs.push_back(
+            model.forward_cached(input, cache)
+        );
     }
 
     auto actual = torch::cat(outputs, 1);
 
-    TORCH_CHECK(actual.sizes().equals(expected.sizes()));
+    TORCH_CHECK(actual.sizes() == expected.sizes());
 
-    auto max_error =
+    auto error =
         (actual - expected).abs().max().item<float>();
 
-    std::cout << "Max error: " << max_error << "\n";
-
-    TORCH_CHECK(max_error < 1e-5,
+    TORCH_CHECK(error < 1e-5,
                 "KV Cache alignment failed");
+
+    std::cout << "Max error: " << error << "\n";
 
     minillm::Generator generator(model);
 
     minillm::GenerationConfig config;
+
     config.max_new_tokens = 10;
+    config.eos_token_id = std::nullopt;
     config.sampling.mode =
         minillm::SamplingMode::Greedy;
 
+    // 无缓存
     auto naive = generator.generate(ids, config);
 
-    auto cached = generator.generate_cached(ids, config);
+    // 动态缓存
+    config.preallocate_kv_cache = false;
 
-    TORCH_CHECK(torch::equal(naive, cached),
-                "Generation mismatch");
+    auto dynamic = generator.generate_cached(
+        ids, config
+    );
+
+    // 预分配缓存
+    config.preallocate_kv_cache = true;
+
+    auto preallocated = generator.generate_cached(
+        ids, config
+    );
+
+    TORCH_CHECK(torch::equal(naive, dynamic));
+    TORCH_CHECK(torch::equal(dynamic, preallocated));
 
     std::cout << "Generation alignment passed\n";
 

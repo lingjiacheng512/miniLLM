@@ -180,13 +180,29 @@ int main() {
         config.sampling.mode =
             minillm::SamplingMode::Greedy;
 
+        // 1) 无缓存
+        config.preallocate_kv_cache = false;
         auto naive = run_benchmark(
             generator, prompt, config, false
         );
 
-        auto cached = run_benchmark(
+        // 2) 动态缓存
+        config.preallocate_kv_cache = false;
+        auto dynamic = run_benchmark(
             generator, prompt, config, true
         );
+
+        // 3) 预分配缓存
+        config.preallocate_kv_cache = true;
+        auto preallocated = run_benchmark(
+            generator, prompt, config, true
+        );
+
+        double overall_speedup =
+            naive.total_ms / preallocated.total_ms;
+
+        double cache_speedup =
+            dynamic.total_ms / preallocated.total_ms;
 
         std::cout
             << "\n=== Prompt: " << prompt_len
@@ -200,16 +216,24 @@ int main() {
                   << "  TPS:   " << naive.tokens_per_second
                   << "\n";
 
-        std::cout << "Cached:\n"
-                  << "  Total: " << cached.total_ms << " ms\n"
-                  << "  TTFT:  " << cached.ttft_ms << " ms\n"
-                  << "  TPOT:  " << cached.tpot_ms << " ms\n"
-                  << "  TPS:   " << cached.tokens_per_second
+        std::cout << "Dynamic:\n"
+                  << "  Total: " << dynamic.total_ms << " ms\n"
+                  << "  TTFT:  " << dynamic.ttft_ms << " ms\n"
+                  << "  TPOT:  " << dynamic.tpot_ms << " ms\n"
+                  << "  TPS:   " << dynamic.tokens_per_second
                   << "\n";
 
-        std::cout << "Speedup: "
-                  << naive.total_ms / cached.total_ms
-                  << "x\n";
+        std::cout << "Preallocated:\n"
+                  << "  Total: " << preallocated.total_ms << " ms\n"
+                  << "  TTFT:  " << preallocated.ttft_ms << " ms\n"
+                  << "  TPOT:  " << preallocated.tpot_ms << " ms\n"
+                  << "  TPS:   " << preallocated.tokens_per_second
+                  << "\n";
+
+        std::cout << "Overall speedup (naive / preallocated): "
+                  << overall_speedup << "x\n";
+        std::cout << "Cache speedup (dynamic / preallocated): "
+                  << cache_speedup << "x\n";
     }
 
     return 0;

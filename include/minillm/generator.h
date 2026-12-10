@@ -16,6 +16,8 @@ struct GenerationConfig {
     std::optional<std::int64_t> eos_token_id;
 
     SamplingConfig sampling;
+
+    bool preallocate_kv_cache = false;
 };
 
 struct GenerationStats {

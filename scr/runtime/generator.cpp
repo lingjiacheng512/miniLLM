@@ -209,7 +209,35 @@ torch::Tensor Generator::generate_cached(
     // TODO 51:
     // 创建当前请求独立的 KVCache
     // 层数通过 model_.num_layers() 获取
-    KVCache cache(model_.num_layers());
+
+    const auto prompt_len = prompt_ids.size(1);
+
+    std::int64_t capacity = 0;
+
+    if (config.preallocate_kv_cache) {
+        // TODO 13:
+        // 计算生成阶段额外需要的缓存位置
+        //
+        // max_new_tokens > 0 时：
+        // extra = max_new_tokens - 1
+        //
+        // 否则 extra = 0
+        //
+        // 检查 prompt_len + extra 不会溢出
+        // 再计算 capacity
+        auto extra = 0;
+        if(config.max_new_tokens > 0){
+            extra = config.max_new_tokens - 1;
+        }
+        TORCH_CHECK(prompt_len < INT64_MAX - extra,
+                    "prompt_len + extra is too big");
+        capacity = prompt_len + extra;
+    }
+
+    KVCache cache(
+        model_.num_layers(),
+        capacity
+    );
     // TODO 52:
     // 设置 current_input 为完整 Prompt
     auto current_input = prompt_ids;
