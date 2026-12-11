@@ -90,7 +90,7 @@ MemoryPool::MemoryPool(
     }
     // TODO 6: 检查乘法溢出并计算总字节数
     aligned_block_size_ = align_up(block_size,alignment);
-    if(aligned_block_size_ > static_cast<size_t>(-1) / block_size){
+    if(aligned_block_size_ > static_cast<size_t>(-1) / num_blocks_){
         throw std::overflow_error("overflow_error");
     }
     total_bytes_ = aligned_block_size_ * num_blocks_;
@@ -130,8 +130,9 @@ void MemoryPool::deallocate(void* ptr) {
     // TODO 10: 校验指针合法性并归还空闲表
     if(ptr == nullptr)  return ;
     auto p = reinterpret_cast<std::uintptr_t>(ptr);
-    if(ptr < base_ || ptr >= base_ + total_bytes_)  throw std::invalid_argument("invalid_argument");
-    std::uintptr_t offset = p - reinterpret_cast<std::uintptr_t>(base_);
+    const auto base_addr = reinterpret_cast<std::uintptr_t>(base_);
+    if(p < base_addr || p >= base_addr + total_bytes_)  throw std::invalid_argument("invalid_argument");
+    std::uintptr_t offset = p - base_addr;
     if(offset % aligned_block_size_ != 0)    throw std::invalid_argument("invalid_argument");
     std::size_t idx = offset / aligned_block_size_;
     if(allocated_[idx] == 0)    throw std::logic_error("logic_error");
