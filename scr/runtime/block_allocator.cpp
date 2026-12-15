@@ -94,27 +94,18 @@ std::optional<std::int64_t> BlockAllocator::allocate() {
 std::optional<std::vector<std::int64_t>> BlockAllocator::allocate_batch(
     std::size_t count
 ) {
-    // TODO 8: 原子性地批量分配指定数量物理块
+    if (count > free_blocks_.size()) {
+        return std::nullopt;
+    }
+
     std::vector<std::int64_t> idxs;
-    bool flag = true;
-    for(size_t i = 0 ;i< count;i++){
+    idxs.reserve(count);
+
+    for (std::size_t i = 0; i < count; ++i) {
         auto idx = allocate();
-        if(!idx.has_value()){
-            flag = false;
-        }else{
-            idxs.push_back(idx.value());
-        }
+        idxs.push_back(*idx);
     }
-    if(flag){
-        return idxs;
-    }else{
-        while(idxs.size() > 0){
-            auto idx = idxs.back();
-            idxs.pop_back();
-            release(idx);
-        }
-    }
-    return std::nullopt;
+    return idxs;
 }
 
 BlockHandle BlockAllocator::allocate_handle() {
@@ -172,7 +163,7 @@ bool BlockAllocator::is_shared(std::int64_t block_id) const {
 
 void BlockAllocator::validate_block_id(std::int64_t block_id) const {
     // TODO 14: 校验物理块编号是否越界
-    if(block_id< 0 || block_id >= num_blocks_){
+    if(block_id< 0 || static_cast<std::size_t>(block_id) >= num_blocks_){
         throw std::out_of_range("out of range");
     }
 }
