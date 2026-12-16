@@ -29,6 +29,9 @@ BlockTable::BlockTable(BlockTable&& other) noexcept
 
 BlockTable& BlockTable::operator=(BlockTable&& other) noexcept {
     // TODO 3: 实现移动赋值并清空源状态
+    if (this == &other) {
+        return *this;
+    }
     allocator_ = other.allocator_;
     block_size_ = other.block_size_;
     num_tokens_ = other.num_tokens_;
@@ -77,7 +80,7 @@ std::int64_t BlockTable::physical_block_id(
 ) const {
     // TODO 6: 校验逻辑块号并返回对应物理块编号
     if(logical_block_id < 0 || logical_block_id >= blocks_.size()){
-        throw std::invalid_argument("logical_block_id is illegal");
+        throw std::out_of_range("logical_block_id is illegal");
     }
     return blocks_[logical_block_id].block_id();
 }
@@ -93,7 +96,8 @@ std::int64_t BlockTable::slot_id(std::int64_t token_pos) const {
 std::vector<std::int64_t> BlockTable::physical_block_ids() const {
     // TODO 8: 导出当前页表的全部物理块编号列表
     std::vector<std::int64_t> block_ids;
-    for(auto block : blocks_){
+    block_ids.reserve(blocks_.size());
+    for(const auto& block : blocks_){
         block_ids.push_back(block.block_id());
     }
     return block_ids;
@@ -102,7 +106,7 @@ std::vector<std::int64_t> BlockTable::physical_block_ids() const {
 BlockTable BlockTable::fork() const {
     // TODO 9: 构造共享全部物理块的分叉页表
     BlockTable new_table(allocator_,block_size_);
-    for(auto block : blocks_){
+    for(const auto& block : blocks_){
         new_table.blocks_.push_back(block);
     }
     new_table.num_tokens_ = num_tokens_;
@@ -115,9 +119,12 @@ void BlockTable::replace_block(
 ) {
     // TODO 10: 校验参数并替换指定逻辑块句柄
     if(logical_block_id < 0 || logical_block_id >= blocks_.size()){
-        throw std::invalid_argument("logical_block_id is illegal");
+        throw std::out_of_range("logical_block_id is illegal");
     }
-    blocks_[logical_block_id] = new_block;
+    if(!new_block.valid()){
+        throw std::invalid_argument("new_block is invalid");
+    }
+    blocks_[logical_block_id] = std::move(new_block);
 }
 
 void BlockTable::clear() noexcept {
