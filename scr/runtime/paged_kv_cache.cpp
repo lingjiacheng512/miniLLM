@@ -28,27 +28,41 @@ void PagedKVCache::write_kv(
     // TODO 2: 校验层号页表与张量并按块写入键值
     TORCH_CHECK(layer_idx >= 0 && layer_idx < config_.num_layers,
                 "layer_idx is illegal");
+    TORCH_CHECK(block_table.block_size() == config_.block_size,"block_size is illegal");
     TORCH_CHECK(key.defined() && value.defined(), "key/value undefined");
     TORCH_CHECK(key.dim() == 4 && value.dim() == 4, "must be [B ,H, T, d]");
     TORCH_CHECK(key.sizes().equals(value.sizes()), "key/value shape mismatch");
+    TORCH_CHECK(key.size(0) == 1 && value.size(0) == 1,"key/value batch must be 1");
     const auto T = key.size(2);
     TORCH_CHECK(T > 0, "no tokens to write");
     TORCH_CHECK(key.size(1) == config_.num_heads &&
                 key.size(3) == config_.head_dim, "head/dim mismatch");
     TORCH_CHECK(key.is_cpu() && key.scalar_type() == torch::kFloat32, "must be CPU f32");
+    TORCH_CHECK(value.is_cpu() && value.scalar_type() == torch::kFloat32, "must be CPU f32");
     TORCH_CHECK(torch::isfinite(key).all().item<bool>() &&
                 torch::isfinite(value).all().item<bool>(),
                 "key/value contain NaN or Inf");
-    TORCH_CHECK(start_pos >= 0 && start_pos + T <= block_table.num_tokens(),
+    TORCH_CHECK(start_pos >= 0 && T <= block_table.num_tokens() - start_pos,
             "token range overflow");
-    auto key_layer = key_cache_.select(0,layer_idx);
-    auto value_layer = value_cache_.select(0,layer_idx);
-    for(std::size_t i = 0; i < T ;i++){
-        auto loc = block_table.locate(start_pos + i);
-        key_layer.select(0,loc.physical_block)
-                 .narrow(1,loc.block_offset,1).copy_(key.select(2,i).squeeze(0).unsqueeze(1));
-        value_layer.select(0,loc.physical_block)
-                 .narrow(1,loc.block_offset,1).copy_(value.select(2,i).squeeze(0).unsqueeze(1));
+    auto key_3d = key.squeeze(0);
+    auto value_3d = value.squeeze(0);
+    std::int64_t written = 0;
+    while (written < T) {
+        const BlockLocation loc = block_table.locate(start_pos + written);
+        const std::int64_t chunk = std::min(
+            config_.block_size - loc.block_offset,
+            T - written
+        );
+
+        key_block(layer_idx, loc.physical_block)
+            .narrow(1, loc.block_offset, chunk)
+            .copy_(key_3d.narrow(1, written, chunk));
+
+        value_block(layer_idx, loc.physical_block)
+            .narrow(1, loc.block_offset, chunk)
+            .copy_(value_3d.narrow(1, written, chunk));
+
+        written += chunk;
     }
 }
 
@@ -66,7 +80,7 @@ torch::Tensor PagedKVCache::value_block(
     std::int64_t physical_block_id
 ) const {
     validate_layer_and_block(layer_idx, physical_block_id);
-    return  value_cache_.select(0,layer_idx).select(0,physical_block_id);;
+    return  value_cache_.select(0,layer_idx).select(0,physical_block_id);
 }
 
 torch::Tensor PagedKVCache::gather_key(
@@ -77,12 +91,13 @@ torch::Tensor PagedKVCache::gather_key(
     TORCH_CHECK(layer_idx >= 0 && layer_idx < config_.num_layers,
                 "layer_idx is illegal");
     TORCH_CHECK(!block_table.empty(), "block_table empty");
+    TORCH_CHECK(block_table.block_size() == config_.block_size,"block_size is illegal");
     std::vector<torch::Tensor> parts;
     parts.reserve(block_table.num_blocks());
     const auto num_tokens = block_table.num_tokens();
     auto phys = block_table.physical_block_ids();
     for(std::int64_t i = 0;i<phys.size();i++){
-        auto blk = key_cache_.select(0,layer_idx).select(0,phys[i]);
+        auto blk = key_block(layer_idx,phys[i]);
         const std::int64_t n = std::min(config_.block_size,num_tokens - i * config_.block_size);
         parts.push_back(blk.narrow(1,0,n));
     }
@@ -97,12 +112,13 @@ torch::Tensor PagedKVCache::gather_value(
     TORCH_CHECK(layer_idx >= 0 && layer_idx < config_.num_layers,
                 "layer_idx is illegal");
     TORCH_CHECK(!block_table.empty(), "block_table empty");
+    TORCH_CHECK(block_table.block_size() == config_.block_size,"block_size is illegal");
     std::vector<torch::Tensor> parts;
     parts.reserve(block_table.num_blocks());
     const auto num_tokens = block_table.num_tokens();
     auto phys = block_table.physical_block_ids();
     for(std::int64_t i = 0;i<phys.size();i++){
-        auto blk = value_cache_.select(0,layer_idx).select(0,phys[i]);
+        auto blk = value_block(layer_idx,phys[i]);
         const std::int64_t n = std::min(config_.block_size,num_tokens - i * config_.block_size);
         parts.push_back(blk.narrow(1,0,n));
     }
@@ -118,15 +134,18 @@ void PagedKVCache::copy_block(
                 "src_block_id out of range");
     TORCH_CHECK(dst_block_id >= 0 && dst_block_id < config_.num_blocks,
                 "dst_block_id out of range");
-    for(std::int64_t i = 0;i<config_.num_layers;i++){
-        key_cache_.select(0,i).select(0,dst_block_id).copy_(key_cache_.select(0,i).select(0,src_block_id));
-        value_cache_.select(0,i).select(0,dst_block_id).copy_(value_cache_.select(0,i).select(0,src_block_id));
+    if (src_block_id == dst_block_id) {
+        return;
     }
+    key_cache_.select(1, dst_block_id)
+        .copy_(key_cache_.select(1, src_block_id));
+    value_cache_.select(1, dst_block_id)
+        .copy_(value_cache_.select(1, src_block_id));
 }
 
 std::int64_t PagedKVCache::memory_bytes() const noexcept {
     // TODO 8: 计算全局键值缓存占用的总字节数
-    return 2*config_.num_layers*config_.num_heads*config_.head_dim*config_.block_size*config_.num_blocks*4;
+    return key_cache_.nbytes() + value_cache_.nbytes();
 }
 
 void PagedKVCache::validate_layer_and_block(
