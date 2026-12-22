@@ -137,5 +137,34 @@ torch::Tensor CausalLM::forward_last_cached(
     return last_token;
 }
 
+torch::Tensor CausalLM::forward_paged(
+    const torch::Tensor& token_ids,
+    PagedKVCache& paged_cache,
+    BlockTable& block_table
+) const {
+    // TODO 13: 调用解码器分页前向并输出词表
+    auto decoder = decoder_.forward_paged(token_ids,paged_cache,block_table);
+
+    auto final = final_norm_.forward(decoder);
+
+    auto output = lm_head_.forward(final);
+    return output;
+}
+
+torch::Tensor CausalLM::forward_last_paged(
+    const torch::Tensor& token_ids,
+    PagedKVCache& paged_cache,
+    BlockTable& block_table
+) const {
+    // TODO 14: 切片末位状态并输出词表分布
+    auto decoder = decoder_.forward_paged(token_ids,paged_cache,block_table);
+
+    auto last_token = decoder.select(1,-1);
+
+    last_token = final_norm_.forward(last_token);
+
+    last_token = lm_head_.forward(last_token);
+    return last_token;
+}
 
 } // namespace minillm

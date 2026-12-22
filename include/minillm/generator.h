@@ -12,12 +12,10 @@ namespace minillm {
 
 struct GenerationConfig {
     std::int64_t max_new_tokens = 32;
-
     std::optional<std::int64_t> eos_token_id;
-
     SamplingConfig sampling;
-
     bool preallocate_kv_cache = false;
+    std::int64_t paged_block_size = 16;
 };
 
 struct GenerationStats {
@@ -52,7 +50,11 @@ public:
         const GenerationConfig& config,
         GenerationStats* stats = nullptr
     ) const;
-    
+    torch::Tensor generate_paged(
+        const torch::Tensor& prompt_ids,
+        const GenerationConfig& config,
+        GenerationStats* stats = nullptr
+    ) const;
 
 private:
     const CausalLM& model_;

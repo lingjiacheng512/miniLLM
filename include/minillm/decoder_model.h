@@ -7,6 +7,7 @@
 
 #include "minillm/token_embedding.h"
 #include "minillm/transformer_block.h"
+#include "minillm/paged_attention.h"
 
 namespace minillm {
 
@@ -41,6 +42,11 @@ public:
     torch::Tensor forward_cached(
         const torch::Tensor& token_ids,
         KVCache& cache
+    ) const;
+    torch::Tensor forward_paged(
+        const torch::Tensor& token_ids,
+        PagedKVCache& paged_cache,
+        BlockTable& block_table
     ) const;
 
 private:

@@ -2,7 +2,7 @@
 #include "minillm/multihead_attention.h"
 #include "minillm/attention_ops.h"
 #include "minillm/rope.h"
-
+#include "minillm/paged_attention.h"
 namespace minillm {
 
 MultiHeadAttention::MultiHeadAttention(
@@ -178,6 +178,40 @@ torch::Tensor MultiHeadAttention::forward_cached(
     return out_proj_.forward(merged);
 }
 
+torch::Tensor MultiHeadAttention::forward_paged(
+    const torch::Tensor& input,
+    PagedKVCache& paged_cache,
+    std::int64_t layer_idx,
+    const BlockTable& block_table,
+    std::int64_t start_pos
+) const {
+    // TODO 7: 校验输入投影并应用旋转编码
+    TORCH_CHECK(input.dim() == 3,
+                "input dim must be 3");
+    TORCH_CHECK(input.size(-1) == hidden_size_,
+                "input size(-1) must equal hidden_size");
+    TORCH_CHECK(input.dtype() == torch::kFloat32 && input.device().is_cpu(),
+                "input must be CPU Float32");
+    TORCH_CHECK(input.size(0) > 0 && input.size(1) > 0,
+                "input must not have empty batch or sequence");
 
+    auto q = q_proj_.forward(input);
+    auto k = k_proj_.forward(input);
+    auto v = v_proj_.forward(input);
+
+    q = minillm::split_heads(q,num_heads_);
+    k = minillm::split_heads(k,num_heads_);
+    v = minillm::split_heads(v,num_heads_);
+
+    q = minillm::apply_rope(q,start_pos);
+    k = minillm::apply_rope(k,start_pos);
+    // TODO 8: 写入分页缓存并执行分页注意力
+    paged_cache.write_kv(layer_idx,block_table,start_pos,k,v);
+
+    auto context = paged_attention(q,paged_cache,layer_idx,block_table);
+    // TODO 9: 合并多头并完成输出线性投影
+    auto merged = minillm::merge_heads(context);
+    return out_proj_.forward(merged);
+}
 
 } // namespace minillm

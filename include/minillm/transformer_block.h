@@ -7,6 +7,7 @@
 #include "minillm/rmsnorm.h"
 #include "minillm/multihead_attention.h"
 #include "minillm/feed_forward.h"
+#include "minillm/paged_attention.h"
 
 namespace minillm {
 
@@ -34,6 +35,13 @@ public:
     torch::Tensor forward_cached(
         const torch::Tensor& input,
         LayerKVCache& cache
+    ) const;
+    torch::Tensor forward_paged(
+        const torch::Tensor& input,
+        PagedKVCache& paged_cache,
+        std::int64_t layer_idx,
+        const BlockTable& block_table,
+        std::int64_t start_pos
     ) const;
 
 private:

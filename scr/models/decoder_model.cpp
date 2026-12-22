@@ -165,5 +165,32 @@ torch::Tensor DecoderModel::forward_cached(
     return hidden_states;
 }
 
+torch::Tensor DecoderModel::forward_paged(
+    const torch::Tensor& token_ids,
+    PagedKVCache& paged_cache,
+    BlockTable& block_table
+) const {
+    // TODO 11: 校验输入并推进页表令牌计数
+    TORCH_CHECK(token_ids.dim() == 2,
+                "token_ids dim should be 2");
+    TORCH_CHECK(token_ids.device().is_cpu() && token_ids.dtype() == torch::kInt64,
+                "token_ids should be CPU Int64");
+    TORCH_CHECK(token_ids.numel() > 0,
+                "token_ids should not be empty");
+    TORCH_CHECK(paged_cache.config().num_layers == config_.num_layers,
+                "paged_cache num_layers mismatch");
+    const std::int64_t num_new = token_ids.size(1);
+    const std::int64_t start_pos = block_table.num_tokens();
+    TORCH_CHECK(block_table.append_tokens(num_new),
+                "no enough blocks to append tokens")
+    // TODO 12: 逐层执行分页前向并校验长度
+    auto hidden_states = embedding_.forward(token_ids);
 
+    for(std::int64_t i = 0;i<config_.num_layers;i++){
+        hidden_states = blocks_[i].forward_paged(hidden_states,paged_cache,i,block_table,start_pos);
+    }
+    TORCH_CHECK(block_table.num_tokens() == start_pos + num_new,
+                "block_table token count mismatch");
+    return hidden_states;
+}
 } // namespace minillm

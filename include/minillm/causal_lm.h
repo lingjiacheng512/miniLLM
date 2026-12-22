@@ -7,6 +7,7 @@
 #include "minillm/decoder_model.h"
 #include "minillm/rmsnorm.h"
 #include "minillm/linear.h"
+#include "minillm/paged_attention.h"
 
 namespace minillm {
 
@@ -51,6 +52,21 @@ public:
     std::int64_t num_layers() const noexcept {
         return config_.num_layers;
     }
+    const ModelConfig& config() const noexcept {
+        return config_;
+    }
+
+    torch::Tensor forward_paged(
+        const torch::Tensor& token_ids,
+        PagedKVCache& paged_cache,
+        BlockTable& block_table
+    ) const;
+
+    torch::Tensor forward_last_paged(
+        const torch::Tensor& token_ids,
+        PagedKVCache& paged_cache,
+        BlockTable& block_table
+    ) const;
 
 private:
     ModelConfig config_;

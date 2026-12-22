@@ -133,6 +133,32 @@ torch::Tensor TransformerBlock::forward_cached(
     return residual_add(u,ffn_output);
 }
 
+torch::Tensor TransformerBlock::forward_paged(
+    const torch::Tensor& input,
+    PagedKVCache& paged_cache,
+    std::int64_t layer_idx,
+    const BlockTable& block_table,
+    std::int64_t start_pos
+) const {
+    // TODO 10: 校验输入并执行分页残差前向
+    TORCH_CHECK(input.dim() == 3 &&
+                input.size(-1) == hidden_size_ &&
+                input.size(0) > 0 && input.size(1) > 0,
+                "input has wrong pramas");
+    TORCH_CHECK(input.dtype() == torch::kFloat32 && input.device().is_cpu(),
+                "input dtype must be KFloat32,device must be cpu");
+    auto normalized_x = norm1_.forward(input);
+
+    auto attn_output = attention_.forward_paged(normalized_x,paged_cache,layer_idx,block_table,start_pos);
+
+    auto u = residual_add(input,attn_output);
+
+    auto normalized_u = norm2_.forward(u);
+
+    auto ffn_output = ffn_.forward(normalized_u);
+
+    return residual_add(u,ffn_output);
+}
 
 } // namespace minillm
 
