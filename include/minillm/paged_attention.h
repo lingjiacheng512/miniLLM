@@ -22,4 +22,11 @@ torch::Tensor paged_attention(
     const BlockTable& block_table
 );
 
+torch::Tensor paged_attention_fused(
+    const torch::Tensor& query,
+    const PagedKVCache& kv_cache,
+    std::int64_t layer_idx,
+    const BlockTable& block_table
+);
+
 } // namespace minillm

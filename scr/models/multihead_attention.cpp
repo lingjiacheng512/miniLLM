@@ -208,7 +208,7 @@ torch::Tensor MultiHeadAttention::forward_paged(
     // TODO 8: 写入分页缓存并执行分页注意力
     paged_cache.write_kv(layer_idx,block_table,start_pos,k,v);
 
-    auto context = paged_attention(q,paged_cache,layer_idx,block_table);
+    auto context = paged_attention_fused(q,paged_cache,layer_idx,block_table);
     // TODO 9: 合并多头并完成输出线性投影
     auto merged = minillm::merge_heads(context);
     return out_proj_.forward(merged);
