@@ -159,4 +159,18 @@ void PagedKVCache::validate_layer_and_block(
                 "physical_block_id is illegal");
 }
 
+void PagedKVCache::prepare_write(
+    BlockTable& block_table,
+    std::int64_t start_pos,
+    std::int64_t num_new_tokens
+) {
+    torch::NoGradGuard no_grad;
+
+    // TODO 1: 校验写入范围并筛选需要写时复制的逻辑块
+
+    // TODO 2: 为共享物理块分配新块并跨层拷贝历史键值
+
+    // TODO 3: 用新物理块替换页表映射并释放旧块引用
+}
+
 } // namespace minillm

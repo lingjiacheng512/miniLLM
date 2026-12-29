@@ -181,11 +181,10 @@ torch::Tensor DecoderModel::forward_paged(
                 "paged_cache num_layers mismatch");
     const std::int64_t num_new = token_ids.size(1);
     const std::int64_t start_pos = block_table.num_tokens();
-    TORCH_CHECK(block_table.append_tokens(num_new),
-                "no enough blocks to append tokens")
-    // TODO 12: 逐层执行分页前向并校验长度
     auto hidden_states = embedding_.forward(token_ids);
-
+    TORCH_CHECK(block_table.append_tokens(num_new),
+                "no enough blocks to append tokens");
+    // TODO 12: 逐层执行分页前向并校验长度
     for(std::int64_t i = 0;i<config_.num_layers;i++){
         hidden_states = blocks_[i].forward_paged(hidden_states,paged_cache,i,block_table,start_pos);
     }

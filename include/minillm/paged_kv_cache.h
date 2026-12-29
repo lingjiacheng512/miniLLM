@@ -57,6 +57,12 @@ public:
         std::int64_t dst_block_id
     );
 
+    void prepare_write(
+        BlockTable& block_table,
+        std::int64_t start_pos,
+        std::int64_t num_new_tokens
+    );
+
     const PagedKVCacheConfig& config() const noexcept { return config_; }
     const torch::Tensor& key_cache() const noexcept { return key_cache_; }
     const torch::Tensor& value_cache() const noexcept { return value_cache_; }

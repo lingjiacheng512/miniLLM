@@ -365,10 +365,16 @@ torch::Tensor Generator::generate_paged(
     const std::int64_t head_dim = mcfg.hidden_size / mcfg.num_heads;
     const std::int64_t block_size = config.paged_block_size;
     const std::int64_t prompt_len = prompt_ids.size(1);
-
-    const std::int64_t total_tokens = prompt_len + config.max_new_tokens;
+    TORCH_CHECK(config.paged_block_size > 0, "paged_block_size must be positive");
+    const std::int64_t extra =
+        (config.max_new_tokens > 0) ? (config.max_new_tokens - 1) : 0;
+    TORCH_CHECK(
+        prompt_len <= std::numeric_limits<std::int64_t>::max() - extra,
+        "total_tokens overflow"
+    );
+    const std::int64_t total_tokens = prompt_len + extra;
     const std::int64_t num_blocks =
-        (total_tokens + block_size - 1) / block_size;   // ceil
+        (total_tokens - 1) / block_size + 1;
 
     minillm::BlockAllocator allocator(static_cast<std::size_t>(num_blocks));
     minillm::BlockTable block_table(&allocator, block_size);

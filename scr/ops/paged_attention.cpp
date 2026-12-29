@@ -59,6 +59,9 @@ torch::Tensor paged_attention(
                 "block_table block_size mismatch");
     TORCH_CHECK(query.size(2) >= 1 && query.size(2) <= block_table.num_tokens(),
                 "query_len out of range [1, num_tokens]");
+    TORCH_CHECK(torch::isfinite(query).all().item<bool>(),
+                "query must contain only finite values"
+            );
     // TODO 4: 初始化在线归约状态与缩放因子
     const auto& cfg = kv_cache.config();
     const std::int64_t H = cfg.num_heads;
@@ -110,7 +113,7 @@ torch::Tensor paged_attention_fused(
     torch::NoGradGuard no_grad;
 
     // TODO 1: 校验查询张量页表与缓存连续性契约
-        TORCH_CHECK(layer_idx >= 0 && layer_idx < kv_cache.config().num_layers,
+    TORCH_CHECK(layer_idx >= 0 && layer_idx < kv_cache.config().num_layers,
                 "layer_idx is illegal");
     TORCH_CHECK(query.defined(), "query undefined");
     TORCH_CHECK(query.dim() == 4, "query must be [B, H, Q, d]");
@@ -129,6 +132,9 @@ torch::Tensor paged_attention_fused(
 
     TORCH_CHECK(kv_cache.key_cache().is_contiguous() && kv_cache.value_cache().is_contiguous(),
                 "kv_cache must be contiguous");
+    TORCH_CHECK(torch::isfinite(query).all().item<bool>(),
+                "query must contain only finite values"
+            );
     const auto phys = block_table.physical_block_ids();
     for (const auto pid : phys) {
     TORCH_CHECK(pid >= 0 && pid < kv_cache.config().num_blocks,
@@ -159,65 +165,63 @@ torch::Tensor paged_attention_fused(
     // TODO 3: 按头与查询位置循环初始化归约状态
     const std::int64_t n_q = H * Q;
     const float scale = 1.0f / std::sqrt(static_cast<float>(d));
-
-    std::vector<float> m(n_q,-std::numeric_limits<float>::infinity());
-    std::vector<float> l(n_q,0.0f);
-    std::vector<float> acc(static_cast<std::size_t>(n_q) * d,0.0f);
-    // TODO 4: 截断因果边界并逐块裸指针在线归约
     const std::int64_t query_start_pos = num_tokens - Q;
-    for(std::int64_t i = 0;i < phys.size();i++){
-        const std::int64_t block_start_pos = i * S;
-        const std::int64_t block_valid_len = std::min(S,num_tokens - block_start_pos);
-        if(block_valid_len <=0)   break;
-        const float* blk_k = key_ptr + phys[i]*stride_block;
-        const float* blk_v = value_ptr + phys[i]*stride_block;
-        
-        for(std::int64_t h = 0;h < H;h++){
-            for(std::int64_t q = 0;q < Q;q++){
-                const std::int64_t P = query_start_pos + q;
-                const std::int64_t qi =  h * Q + q;
-                const float* q_row = q_ptr + qi * d;
-                
-                float block_max = -std::numeric_limits<float>::infinity();
-                std::vector<float> s_vals(block_valid_len);
-                for (std::int64_t s = 0; s < block_valid_len; ++s) {
-                    if (block_start_pos + s > P) {            
-                        s_vals[s] = -std::numeric_limits<float>::infinity();
-                        continue;
-                    }
-                    const float* k_row = blk_k + h * stride_h + s * d;
+    const std::int64_t num_phys_blocks = static_cast<std::int64_t>(phys.size());
+
+    for (std::int64_t h = 0; h < H; ++h) {
+        const std::int64_t head_kv_offset = h * stride_h;
+        for (std::int64_t q = 0; q < Q; ++q) {
+            const std::int64_t p_pos = query_start_pos + q;
+            const std::int64_t qi = h * Q + q;
+            const float* q_row = q_ptr + qi * d;
+            float* o_row = o_ptr + qi * d;
+
+            float m = -std::numeric_limits<float>::infinity();
+            float l = 0.0f;
+
+            for (std::int64_t i = 0; i < num_phys_blocks; ++i) {
+                const std::int64_t block_start_pos = i * S;
+                if (block_start_pos > p_pos) {
+                    break;
+                }
+                const std::int64_t block_valid_len =
+                    std::min(S, num_tokens - block_start_pos);
+                const std::int64_t usable_len =
+                    std::min(block_valid_len, p_pos - block_start_pos + 1);
+
+                const float* blk_k = key_ptr + phys[i] * stride_block + head_kv_offset;
+                const float* blk_v = value_ptr + phys[i] * stride_block + head_kv_offset;
+
+                for (std::int64_t s = 0; s < usable_len; ++s) {
+                    const float* k_row = blk_k + s * d;
+                    const float* v_row = blk_v + s * d;
+
                     float dot = 0.0f;
-                    for(std::int64_t k = 0 ;k < d;k++){
-                        dot += q_row[k] * k_row[k];  
+                    for (std::int64_t k = 0; k < d; ++k) {
+                        dot += q_row[k] * k_row[k];
                     }
-                    s_vals[s] = dot * scale;
-                    block_max = std::max(block_max,s_vals[s]);
+                    const float score = dot * scale;
+
+                    if (score > m) {
+                        const float alpha = std::exp(m - score);
+                        for (std::int64_t k = 0; k < d; ++k) {
+                            o_row[k] = o_row[k] * alpha + v_row[k];
+                        }
+                        l = l * alpha + 1.0f;
+                        m = score;
+                    } else {
+                        const float p = std::exp(score - m);
+                        for (std::int64_t k = 0; k < d; ++k) {
+                            o_row[k] += p * v_row[k];
+                        }
+                        l += p;
+                    }
                 }
-                const float m_new = std::max(m[qi],block_max);
-                const float alpha = std::exp(m[qi] - m_new);
-                float* acc_row = acc.data() + qi*d;
-                for(std::int64_t k = 0 ;k < d;k++)  acc_row[k] *= alpha;
-                float l_new = l[qi] * alpha;
-                for(std::int64_t s = 0 ;s < block_valid_len;s++){
-                    const float e = std::exp(s_vals[s] - m_new);
-                    l_new += e;
-                    const float* v_row = blk_v + h * stride_h + s * d;
-                    for (std::int64_t k = 0; k < d; ++k) acc_row[k] += e * v_row[k];
-                }
-                l[qi] = l_new;
-                m[qi] = m_new;
             }
-        }
-    // TODO 5: 完成输出行归一化并返回四维张量
-        for(std::int64_t h = 0;h < H ;h++){
-            for(std::int64_t q = 0; q < Q;q++){
-                const std::int64_t qi = h * Q + q;
-                const float inv_l = 1.0f / l[qi];
-                float* o_row = o_ptr + qi*d;
-                const float* acc_row = acc.data() + qi * d;
-                for(std::int64_t k = 0; k < d;k++){
-                    o_row[k] = acc_row[k] * inv_l;
-                }
+
+            const float inv_l = 1.0f / l;
+            for (std::int64_t k = 0; k < d; ++k) {
+                o_row[k] *= inv_l;
             }
         }
     }

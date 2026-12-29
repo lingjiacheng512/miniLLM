@@ -55,6 +55,13 @@ public:
         const GenerationConfig& config,
         GenerationStats* stats = nullptr
     ) const;
+    std::vector<torch::Tensor> generate_branched_paged(
+        const torch::Tensor& prompt_ids,
+        const GenerationConfig& config,
+        std::int64_t num_branches,
+        PagedKVCache& kv_cache,
+        BlockAllocator& allocator
+    ) const;
 
 private:
     const CausalLM& model_;
